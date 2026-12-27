@@ -37,6 +37,7 @@ func (d *Daemon) compileRuntimeConfigLocked(cfg *model.Config, topo topology.Top
 func (d *Daemon) compileWithTopologyLocked(cfg *model.Config, topo topology.Topology, routing ndmsRouting, acceptedScope *netfilter.OpenWrtScopePlan, guard compile.ScopeGuard) (compile.Output, error) {
 	return compile.Compile(compile.Input{
 		Config: cfg, Neighbors: d.neighbors, RuleSetDir: d.opt.RuleSetDir,
+		DNSRuleSetDir:     d.dnsRuleSetDir(),
 		NativeRuleSetDir:  d.nativeSRSDir,
 		NDMSMembers:       routing.members,
 		ProtectedPrefixes: topo.ProtectedPrefixes, IngressInterfaces: topo.Ingress.Interfaces,
@@ -147,17 +148,24 @@ func (d *Daemon) pruneClientClassFiles(ruleSets map[string][]byte) {
 // regular, recognized children. Unlink cannot delete a directory. It reports
 // whether the directory scan and every required removal succeeded.
 func (d *Daemon) pruneRuleSetFiles(remove func(dirFD int, name string) bool) bool {
-	path := d.opt.RuleSetDir
+	return d.pruneRuleSetFilesIn(d.opt.RuleSetDir, remove)
+}
+
+func (d *Daemon) pruneRuleSetFilesIn(path string, remove func(dirFD int, name string) bool) bool {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		d.log.Warn("open rule set dir for pruning", "dir", path, "err", err)
+		if d.log != nil {
+			d.log.Warn("open rule set dir for pruning", "dir", path, "err", err)
+		}
 		return false
 	}
 	dir := os.NewFile(uintptr(fd), path)
 	defer dir.Close()
 	entries, err := dir.ReadDir(-1)
 	if err != nil {
-		d.log.Warn("read rule set dir for pruning", "dir", path, "err", err)
+		if d.log != nil {
+			d.log.Warn("read rule set dir for pruning", "dir", path, "err", err)
+		}
 		return false
 	}
 	ok := true
@@ -167,7 +175,9 @@ func (d *Daemon) pruneRuleSetFiles(remove func(dirFD int, name string) bool) boo
 			continue
 		}
 		if err := unix.Unlinkat(fd, name, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
-			d.log.Warn("remove stale rule set", "file", name, "err", err)
+			if d.log != nil {
+				d.log.Warn("remove stale rule set", "file", name, "err", err)
+			}
 			ok = false
 		}
 	}
