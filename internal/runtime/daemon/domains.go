@@ -48,24 +48,44 @@ type domainView struct {
 }
 
 // domainConfigIndex caches configuration-derived domain structures for one
-// immutable *model.Config snapshot so periodic scheduler scans and flushes do
-// not re-parse configured group entries.
+// immutable *model.Config and *model.LocalDNS snapshot so periodic scheduler
+// scans and flushes do not re-parse configured group entries.
 type domainConfigIndex struct {
 	cfg           *model.Config
+	localPtr      *model.LocalDNS
+	local         model.LocalDNS
 	matcher       *compile.DomainMatcher
 	names         []string
 	configuredSet map[string]bool
 	dnsRuleFiles  map[string]bool
 }
 
+func (idx *domainConfigIndex) match(name string) bool {
+	if _, ok := idx.local.Lookup(name); ok {
+		return false
+	}
+	return idx.matcher.Match(name)
+}
+
 func buildDomainConfigIndex(cfg *model.Config) *domainConfigIndex {
-	names := compile.DomainNames(cfg)
-	configuredSet := make(map[string]bool, len(names))
-	for _, name := range names {
+	return buildDomainConfigIndexWithLocal(cfg, nil, cfg.DNS.LocalDNS())
+}
+
+func buildDomainConfigIndexWithLocal(cfg *model.Config, localPtr *model.LocalDNS, local model.LocalDNS) *domainConfigIndex {
+	rawNames := compile.DomainNames(cfg)
+	names := make([]string, 0, len(rawNames))
+	configuredSet := make(map[string]bool, len(rawNames))
+	for _, name := range rawNames {
+		if _, ok := local.Lookup(name); ok {
+			continue
+		}
+		names = append(names, name)
 		configuredSet[domaincache.Normalize(name)] = true
 	}
 	return &domainConfigIndex{
 		cfg:           cfg,
+		localPtr:      localPtr,
+		local:         local,
 		matcher:       compile.NewDomainMatcher(cfg),
 		names:         names,
 		configuredSet: configuredSet,
@@ -77,10 +97,15 @@ func (d *Daemon) domainIndexFor(cfg *model.Config) *domainConfigIndex {
 	if cfg == nil {
 		return nil
 	}
-	if idx := d.domainIndex.Load(); idx != nil && idx.cfg == cfg {
+	localPtr := d.localDNS.Load()
+	if idx := d.domainIndex.Load(); idx != nil && idx.cfg == cfg && idx.localPtr == localPtr {
 		return idx
 	}
-	idx := buildDomainConfigIndex(cfg)
+	local := cfg.DNS.LocalDNS()
+	if localPtr != nil {
+		local = *localPtr
+	}
+	idx := buildDomainConfigIndexWithLocal(cfg, localPtr, local)
 	d.domainIndex.Store(idx)
 	return idx
 }
@@ -97,9 +122,10 @@ func (d *Daemon) domainView() domainView {
 func (d *Daemon) domainViewWith(matcher *compile.DomainMatcher) domainView {
 	projection := d.domains.Projection(nil)
 	records := projection.Records
+	local := d.activeLocalDNS()
 	out := records[:0]
 	for _, r := range records {
-		if matcher.Match(r.Name) {
+		if _, ok := local.Lookup(r.Name); !ok && matcher.Match(r.Name) {
 			out = append(out, r)
 		}
 	}
@@ -167,8 +193,9 @@ func (d *Daemon) writeDNSLocked() bool {
 func (d *Daemon) writeDNSFilesLocked() (ok, wrote bool) {
 	// Apply publishes before the live view advances, so follow d.cfg here.
 	rev, prom := d.domains.PublicationState()
+	localPtr := d.localDNS.Load()
 	d.domainMu.Lock()
-	if d.domainError == "" && d.domainPublishedCfg == d.cfg && d.domainFingerprint != nil && d.domainPublished.Load() == rev {
+	if d.domainError == "" && d.domainPublishedCfg == d.cfg && d.domainPublishedLocal == localPtr && d.domainFingerprint != nil && d.domainPublished.Load() == rev {
 		d.domainMu.Unlock()
 		d.domains.AcknowledgePromotions(prom)
 		return true, false
@@ -183,6 +210,7 @@ func (d *Daemon) writeDNSFilesLocked() (ok, wrote bool) {
 	if bytes.Equal(fingerprint, d.domainFingerprint) && d.domainError == "" {
 		d.domainPublished.Store(view.revision)
 		d.domainPublishedCfg = d.cfg
+		d.domainPublishedLocal = localPtr
 		d.domainMu.Unlock()
 		d.domains.AcknowledgePromotions(view.promotions)
 		return true, false
@@ -200,6 +228,7 @@ func (d *Daemon) writeDNSFilesLocked() (ok, wrote bool) {
 	d.domainError = ""
 	d.domainPublished.Store(view.revision)
 	d.domainPublishedCfg = d.cfg
+	d.domainPublishedLocal = localPtr
 	d.domainMu.Unlock()
 	d.domains.AcknowledgePromotions(view.promotions)
 	return true, true
@@ -348,9 +377,9 @@ func (s *domainScheduler) scan(ctx context.Context) time.Duration {
 	var existing map[string]domaincache.ScheduleEntry
 	var deadlines domaincache.Deadlines
 	if freeBefore > 0 {
-		existing, deadlines = s.d.domains.ScheduleMetadata(idx.matcher.Match)
+		existing, deadlines = s.d.domains.ScheduleMetadata(idx.match)
 	} else {
-		deadlines = s.d.domains.DeadlineMetadata(idx.matcher.Match)
+		deadlines = s.d.domains.DeadlineMetadata(idx.match)
 	}
 	s.publication.flushIfDue(s.d, deadlines, now)
 	wait := s.publication.wait()
@@ -362,7 +391,7 @@ func (s *domainScheduler) scan(ctx context.Context) time.Duration {
 		return wait
 	}
 	if freeBefore == 0 {
-		existing, _ = s.d.domains.ScheduleMetadata(idx.matcher.Match)
+		existing, _ = s.d.domains.ScheduleMetadata(idx.match)
 	}
 	return s.scheduleRefreshes(ctx, idx, existing, free, wait)
 }
@@ -376,7 +405,7 @@ func (s *domainScheduler) scheduleRefreshes(ctx context.Context, idx *domainConf
 		}
 		s.nextReclaim = time.Now().Add(domainFlushInterval)
 		var deadlines domaincache.Deadlines
-		existing, deadlines = s.d.domains.ScheduleMetadata(idx.matcher.Match)
+		existing, deadlines = s.d.domains.ScheduleMetadata(idx.match)
 		s.publication.openingAt, s.publication.openingUntil = deadlines.OpeningAt, deadlines.OpeningUntil
 		now = time.Now()
 		if at := s.publication.openingWriteAt(now); !at.IsZero() {
@@ -431,6 +460,16 @@ func (s *domainScheduler) dispatch(ctx context.Context, names []string, existing
 		if !ok {
 			continue
 		}
+		if d.domainGeneration.Load() != gen {
+			<-d.domainSlots
+			d.domains.Release(res)
+			break
+		}
+		if _, isLocal := d.lookupLocalDNS(name); isLocal {
+			<-d.domainSlots
+			d.domains.Release(res)
+			continue
+		}
 		if res.TakesSlot() {
 			s.lastAdmit = now
 		}
@@ -451,6 +490,14 @@ func (s *domainScheduler) dispatch(ctx context.Context, names []string, existing
 				case <-ctx.Done():
 				}
 			}()
+			if d.domainGeneration.Load() != gen {
+				d.domains.Release(res)
+				return
+			}
+			if _, isLocal := d.lookupLocalDNS(name); isLocal {
+				d.domains.Release(res)
+				return
+			}
 			msg, errText, receivedAt := queryDomain(qctx, resolver, name)
 			d.commitScheduledDomain(gen, res, msg, errText, receivedAt)
 		}()
@@ -626,7 +673,7 @@ func (d *Daemon) retainScheduled(gen *domainGeneration, idx *domainConfigIndex) 
 		if idx.configuredSet[name] {
 			return true
 		}
-		return (liveClient || domainRecentlyObserved(observedAt, now)) && idx.matcher.Match(name)
+		return (liveClient || domainRecentlyObserved(observedAt, now)) && idx.match(name)
 	})
 	return true
 }
@@ -789,7 +836,7 @@ func refreshScheduleNames(idx *domainConfigIndex, existing map[string]domaincach
 		if idx.configuredSet[name] || !domainRecentlyObserved(r.ObservedAt, now) {
 			continue
 		}
-		if idx.matcher.Match(name) {
+		if idx.match(name) {
 			extra = append(extra, name)
 		}
 	}

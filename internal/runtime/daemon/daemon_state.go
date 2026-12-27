@@ -13,6 +13,7 @@ import (
 	"github.com/ordo-systems/keen-proxy/internal/domain/model"
 	"github.com/ordo-systems/keen-proxy/internal/platform/devices"
 	"github.com/ordo-systems/keen-proxy/internal/platform/kmods"
+	"github.com/ordo-systems/keen-proxy/internal/platform/ndms"
 	"github.com/ordo-systems/keen-proxy/internal/platform/netfilter"
 	"github.com/ordo-systems/keen-proxy/internal/platform/routertime"
 	"github.com/ordo-systems/keen-proxy/internal/platform/topology"
@@ -31,6 +32,7 @@ type daemonHooks struct {
 
 	readTopology      func(*model.Config) (topology.Topology, error)
 	readNDMS          func(context.Context) (ndmsSnapshot, string)
+	readNDMSDNS       func(context.Context) ([]ndms.DNSHost, string)
 	readDirectSources func() ([]DirectSourceAddress, error)
 	// routerTime resolves the configured router timezone for status without
 	// holding d.mu, so a timezone change applies without restarting. Nil on
@@ -60,29 +62,31 @@ type daemonHooks struct {
 //     snapshots are written under Daemon.mu, except domainIndex which is
 //     lazily cached per immutable *model.Config pointer).
 //   - domainMu protects domainError, domainWritten, domainFingerprint,
-//     domainPublishedCfg, and domainCleanedCfg.
+//     domainPublishedCfg, domainPublishedLocal, and domainCleanedCfg.
 //     Lock order: Daemon.mu -> domainMu (leaf lock).
 //   - domainUrgentMu protects domainUrgentAt.
 //     Lock order: Daemon.mu -> domainUrgentMu (leaf lock; never nested with domainMu).
 type domainRuntime struct {
-	domainGeneration   atomic.Pointer[domainGeneration]
-	domains            *domaincache.Cache
-	domainSlots        chan struct{}
-	domainWake         chan struct{}
-	domainUrgent       chan struct{}
-	domainUrgentMu     sync.Mutex
-	domainUrgentAt     time.Time     // earliest requested write deadline; zero means no deadline
-	domainPublished    atomic.Uint64 // cache revision last written to the rule files
-	domainMu           sync.Mutex
-	domainError        string
-	domainWritten      time.Time
-	domainFingerprint  []byte
-	domainPublishedCfg *model.Config // config pointer last published to rule files
-	domainCleanedCfg   *model.Config // config pointer last pruned of stale dns-*.json files
-	domainFirstQueued  atomic.Bool   // one first-answer wake until the next publication attempt
-	domainFallback     atomic.Pointer[compile.DNSFallbackMatcher]
-	domainIndex        atomic.Pointer[domainConfigIndex]
-	fakeIP             atomic.Pointer[fakeIPState]
+	domainGeneration     atomic.Pointer[domainGeneration]
+	domains              *domaincache.Cache
+	domainSlots          chan struct{}
+	domainWake           chan struct{}
+	domainUrgent         chan struct{}
+	domainUrgentMu       sync.Mutex
+	domainUrgentAt       time.Time     // earliest requested write deadline; zero means no deadline
+	domainPublished      atomic.Uint64 // cache revision last written to the rule files
+	domainMu             sync.Mutex
+	domainError          string
+	domainWritten        time.Time
+	domainFingerprint    []byte
+	domainPublishedCfg   *model.Config   // config pointer last published to rule files
+	domainPublishedLocal *model.LocalDNS // localDNS pointer last published to rule files
+	domainCleanedCfg     *model.Config   // config pointer last pruned of stale dns-*.json files
+	domainFirstQueued    atomic.Bool     // one first-answer wake until the next publication attempt
+	domainFallback       atomic.Pointer[compile.DNSFallbackMatcher]
+	domainIndex          atomic.Pointer[domainConfigIndex]
+	localDNS             atomic.Pointer[model.LocalDNS]
+	fakeIP               atomic.Pointer[fakeIPState]
 }
 
 // featureRuntime holds the DNS filter-list manager and DNS audit/fallback status.
@@ -209,6 +213,8 @@ type deviceRuntime struct {
 	observedOwners        map[netip.Addr]string
 	observedUntil         time.Time
 	ndms                  ndmsState
+	ndmsDNS               ndmsDNSState
+	ndmsDNSPreview        *ndmsDNSPreviewCall
 	// Quarantine survives firewall reloads and core swaps until a fresh plan commits.
 	boundClientFencePending bool
 	boundClientNDMS         ndmsSnapshot // last usable NDMS observation during quarantine
