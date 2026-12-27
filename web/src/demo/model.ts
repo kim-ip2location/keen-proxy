@@ -131,7 +131,7 @@ function validateDNSUpstreams(dns: Config['dns'], scopedDNSListen?: string) {
   }
 }
 
-function validateIngress({ lan, dns, networks, clients }: Config) {
+function validateIngress({ lan, dns, networks, clients, intercept }: Config) {
   const primary = lan.interface == null || lan.interface === '' ? 'br0' : lan.interface
   const listen = dns.listen == null || dns.listen === '' ? '0.0.0.0:5354' : dns.listen
   const additional = lan.additional_interfaces ?? []
@@ -162,6 +162,9 @@ function validateIngress({ lan, dns, networks, clients }: Config) {
   }
   check('lan.interface', primary)
   additional.forEach((name, index) => check(`lan.additional_interfaces[${index}]`, name))
+  if (primary === 'lo' && intercept.mode === 'tproxy') {
+    throw new Error('lan.interface: loopback cannot be used with intercept.mode tproxy')
+  }
 
   if (additional.length) {
     // Match the server's conservative budget for interface-scoped rules.

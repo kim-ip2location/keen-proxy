@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ordo-systems/keen-proxy/internal/domain/model"
 	"github.com/ordo-systems/keen-proxy/internal/platform/devices"
 	"github.com/ordo-systems/keen-proxy/internal/platform/ndms"
 	"github.com/ordo-systems/keen-proxy/internal/platform/netfilter"
@@ -61,6 +62,11 @@ func (d *Daemon) watch(ctx context.Context) {
 			d.log.Error("retry previous configuration", "reason", configFailureReason(err))
 		}
 		return
+	}
+	if d.plan.Mode != model.InterceptTProxy && d.routeReleasePending {
+		if err := d.removeRouteLocked(); err != nil {
+			d.log.Warn("retry residual TPROXY route cleanup", "err", err)
+		}
 	}
 	topo, ok := d.refreshTopologyLocked(ctx)
 	if !ok {
@@ -170,12 +176,18 @@ func (d *Daemon) commitWatchdogNeighborPlanLocked(ctx context.Context, plan netf
 	if ndmsChanged {
 		// A firewall-only retry must never promote a rejected overlay.
 		// Rebuild the last accepted dependencies before admitting traffic.
-		if err := d.installFirewall(ctx); err != nil {
-			d.neighbors, d.plan = previous, previousPlan
-			d.dependenciesPending = true
-			d.log.Error("NDMS routing update could not be installed")
-			d.discardUnsafePlanLocked(ctx)
-			return
+		if err := d.installFirewallWithPrevious(ctx, previousPlan); err != nil {
+			if errors.Is(err, errPostCommitRouteCleanup) {
+				if ctx.Err() == nil {
+					d.log.Warn("post-commit TPROXY policy route cleanup failed; keeping verified firewall for watchdog retry", "err", err)
+				}
+			} else {
+				d.neighbors, d.plan = previous, previousPlan
+				d.dependenciesPending = true
+				d.log.Error("NDMS routing update could not be installed")
+				d.discardUnsafePlanLocked(ctx)
+				return
+			}
 		}
 		d.ndms.accepted = routing
 	}
@@ -189,11 +201,17 @@ func (d *Daemon) commitWatchdogNeighborPlanLocked(ctx context.Context, plan netf
 		return
 	}
 	if !ndmsChanged {
-		if err := d.installFirewall(ctx); err != nil {
-			if ctx.Err() == nil {
-				d.log.Error("rule update", "err", err)
+		if err := d.installFirewallWithPrevious(ctx, previousPlan); err != nil {
+			if errors.Is(err, errPostCommitRouteCleanup) {
+				if ctx.Err() == nil {
+					d.log.Warn("post-commit TPROXY policy route cleanup failed; keeping verified firewall for watchdog retry", "err", err)
+				}
+			} else {
+				if ctx.Err() == nil {
+					d.log.Error("rule update", "err", err)
+				}
+				return
 			}
-			return
 		}
 	}
 	d.clearBoundClientFenceLocked()
