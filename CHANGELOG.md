@@ -10,6 +10,26 @@
 
 * **dns:** add [local DNS records](docs/en/routing.md#dns-records) (`dns.records`) that answer exact names and `*.suffix` wildcards with an IPv4 address before blocklists and upstream servers ([#316](https://github.com/ordo-systems/keen-proxy/issues/316)). Earlier versions reject a configuration with this field; remove the records and apply before rolling back.
 
+## [1.3.0](https://github.com/ordo-systems/keen-proxy/compare/v1.2.2...v1.3.0) (2026-12-28)
+
+
+### Features
+
+* **dns:** add local DNS records with wildcard support ([#320](https://github.com/ordo-systems/keen-proxy/issues/320)) ([822bb3a](https://github.com/ordo-systems/keen-proxy/commit/822bb3acb1476077fd506b622d607054557718af))
+* **dns:** import Keenetic NDMS local DNS records ([#332](https://github.com/ordo-systems/keen-proxy/issues/332)) ([1d43af2](https://github.com/ordo-systems/keen-proxy/commit/1d43af223352de343525cf3844710c4077439aea))
+* **journal:** show device names in the device filter ([#319](https://github.com/ordo-systems/keen-proxy/issues/319)) ([dc58c90](https://github.com/ordo-systems/keen-proxy/commit/dc58c908c99dd832a850a202ec0c9f77d808e7cb))
+* **web:** add Check DNS action to Diagnostics view ([#334](https://github.com/ordo-systems/keen-proxy/issues/334)) ([c4c054c](https://github.com/ordo-systems/keen-proxy/commit/c4c054c1581ecd4a1249db57e9d827fa42fa4c68))
+
+
+### Bug Fixes
+
+* **daemon:** eliminate idle domain scheduler CPU overhead ([#329](https://github.com/ordo-systems/keen-proxy/issues/329)) ([2ff70df](https://github.com/ordo-systems/keen-proxy/commit/2ff70dfc579b8f9cb7d7206321590e317b869574))
+* **daemon:** harden TPROXY reconciliation, volatile DNS, and failover recovery ([#333](https://github.com/ordo-systems/keen-proxy/issues/333)) ([d9184ae](https://github.com/ordo-systems/keen-proxy/commit/d9184aef4dd470b2106dfb9d7011aad806049577))
+* **netfilter:** scope TPROXY policy rules to eligible LAN interfaces ([#318](https://github.com/ordo-systems/keen-proxy/issues/318)) ([2279587](https://github.com/ordo-systems/keen-proxy/commit/22795870a111b1882ed676a195d1c971a35d1dee))
+* **platform:** parse direct bridge members in KeeneticOS 5.01 show interface ([#327](https://github.com/ordo-systems/keen-proxy/issues/327)) ([41d9d60](https://github.com/ordo-systems/keen-proxy/commit/41d9d60a609c4971e688b2ffad44fc559119ebc2))
+* **wanroles:** treat only default policy routes as policy egress ([#328](https://github.com/ordo-systems/keen-proxy/issues/328)) ([bb8c28b](https://github.com/ordo-systems/keen-proxy/commit/bb8c28b4bd5a7f90a4d01bd44e50b1be1ca3e3ad))
+* **web:** add HTTP clipboard fallback for journal and panel copy ([#330](https://github.com/ordo-systems/keen-proxy/issues/330)) ([f10e38e](https://github.com/ordo-systems/keen-proxy/commit/f10e38e5bca974544116aa9edbee036f0ff89b46))
+
 ## [1.2.2](https://github.com/ordo-systems/keen-proxy/compare/v1.2.1...v1.2.2) (2026-12-21)
 
 
