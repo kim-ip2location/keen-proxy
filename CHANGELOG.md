@@ -1,23 +1,24 @@
 # Changelog
 
-## Unreleased
-
-### Upgrade notes
-
-- **Loopback as the TPROXY LAN interface ([#315](https://github.com/ordo-systems/keen-proxy/issues/315), [#318](https://github.com/ordo-systems/keen-proxy/pull/318)):** `lan.interface: lo` is no longer allowed with `intercept.mode: tproxy`. A saved configuration with this combination still loads and the panel stays available, but `lo` is skipped, so nothing is intercepted. **Apply** rejects the combination with an error for `lan.interface` until you select a real LAN interface or switch to `redirect`. Using `lo` as the only LAN interface in `redirect` mode is unchanged. See UDP TPROXY policy routing in the [English](docs/en/getting-started.md) and [Russian](docs/ru/getting-started.md) guides.
-
-### Features
-
-* **dns:** add [local DNS records](docs/en/routing.md#dns-records) (`dns.records`) that answer exact names and `*.suffix` wildcards with an IPv4 address before blocklists and upstream servers ([#316](https://github.com/ordo-systems/keen-proxy/issues/316)). Earlier versions reject a configuration with this field; remove the records and apply before rolling back.
-
 ## [1.3.0](https://github.com/ordo-systems/keen-proxy/compare/v1.2.2...v1.3.0) (2026-12-28)
 
 
+### Upgrade notes
+
+- **Package migration warning (see [English](https://ordo-systems.github.io/keen-proxy/en/getting-started.html#migrate-to-packages) and [Russian](https://ordo-systems.github.io/keen-proxy/ru/getting-started.html#migrate-to-packages) migration guides):** On supported Entware (excluding `386`) and native OpenWrt 24.10/25.12 raw installations running `v1.2.0`–`v1.2.2` without a saved opt-out, updating to `1.3.0` can automatically migrate the installation to signed package management, including on an already-enabled automatic update schedule without anyone opening the panel (this does not enable automatic updates). To keep a raw installation, clear the migration checkbox under **Settings → Updates** before the update or change the saved choice in the manual confirmation, or pass `--raw`; the opt-out persists until explicitly re-enabled. Package-managed installations do not offer ordinary panel **Roll back**. Pre-supporting updaters such as `v1.1.1` cannot save this preference: their ordinary upgrade to a supporting release stays raw, and the migration default applies to the following eligible update (disable scheduled updates on older panels first if you want to decide beforehand).
+- **Loopback as the TPROXY LAN interface ([#315](https://github.com/ordo-systems/keen-proxy/issues/315), [#318](https://github.com/ordo-systems/keen-proxy/pull/318)):** `lan.interface: lo` is no longer allowed with `intercept.mode: tproxy` (shipped in `1.3.0` as an explicit safety-bugfix exception to prevent intercepting router loopback traffic). A saved configuration with this combination still loads and the panel stays available, but `lo` is skipped, so nothing is intercepted. **Apply** rejects the combination with an error for `lan.interface` until you select a real LAN interface or switch to `redirect`. Using `lo` as the only LAN interface in `redirect` mode is unchanged. See UDP TPROXY policy routing in the [English](https://ordo-systems.github.io/keen-proxy/en/getting-started.html) and [Russian](https://ordo-systems.github.io/keen-proxy/ru/getting-started.html) guides.
+- **OpenWrt native nftables + TPROXY rollback ([#318](https://github.com/ordo-systems/keen-proxy/pull/318), [#333](https://github.com/ordo-systems/keen-proxy/pull/333)):** `1.3.0` installs interface-scoped (`iif`) TPROXY policy rules, which `v1.2.2`'s `-check-nft` preflight rejects as conflicting. On OpenWrt with native nftables and active `tproxy`, switch to `redirect` and **Apply** before rolling back to `v1.2.2`.
+- **Local DNS records and NDMS import rollback ([#320](https://github.com/ordo-systems/keen-proxy/pull/320), [#332](https://github.com/ordo-systems/keen-proxy/pull/332)):** Earlier versions reject configurations containing `dns.records` or `dns.ndms_records`. Take an external backup before downgrading, remove these fields and **Apply**, and save a second changed compatible configuration if you also need `/api/config/previous` to remain readable on `v1.2.2`.
+- **Buffered journals and tmpfs DNS rule-sets ([#324](https://github.com/ordo-systems/keen-proxy/issues/324), [#331](https://github.com/ordo-systems/keen-proxy/pull/331)):** To reduce flash wear on USB/Entware routers, journal records are now buffered in RAM and flushed in batches (30m / 256 KiB for routes, 30m / 64 KiB plus 30s-cooled fast flush on `ERROR` for system, 10s / 16 KiB for audit, plus flush on graceful shutdown; sudden power loss can lose unflushed records). Ephemeral `dns-*.json` rule-sets are written to `/var/run/keenproxy/dns-rule-sets` via `-dns-rule-sets` / `KEENPROXY_DNS_RULE_SETS`.
+- **Keenetic policy-route WAN detection ([#328](https://github.com/ordo-systems/keen-proxy/pull/328)):** Only default policy routes classify an interface as WAN, avoiding false WAN detection on LAN interfaces with static routes. If you use a specialized uplink with only static routes and no `global`/`defaultgw`/`backup` flags, remove it from LAN interfaces and list it in `lan.additional_wans`.
+
+
 ### Features
 
-* **dns:** add local DNS records with wildcard support ([#320](https://github.com/ordo-systems/keen-proxy/issues/320)) ([822bb3a](https://github.com/ordo-systems/keen-proxy/commit/822bb3acb1476077fd506b622d607054557718af))
-* **dns:** import Keenetic NDMS local DNS records ([#332](https://github.com/ordo-systems/keen-proxy/issues/332)) ([1d43af2](https://github.com/ordo-systems/keen-proxy/commit/1d43af223352de343525cf3844710c4077439aea))
+* **dns:** add [local DNS records](https://ordo-systems.github.io/keen-proxy/en/routing.html#dns-records) (`dns.records`) with exact and `*.suffix` wildcard support ([#316](https://github.com/ordo-systems/keen-proxy/issues/316), [#320](https://github.com/ordo-systems/keen-proxy/issues/320)) ([822bb3a](https://github.com/ordo-systems/keen-proxy/commit/822bb3acb1476077fd506b622d607054557718af))
+* **dns:** import Keenetic NDMS local DNS records (`dns.ndms_records`) with preview API and watchdog hot-reload ([#332](https://github.com/ordo-systems/keen-proxy/issues/332)) ([1d43af2](https://github.com/ordo-systems/keen-proxy/commit/1d43af223352de343525cf3844710c4077439aea))
 * **journal:** show device names in the device filter ([#319](https://github.com/ordo-systems/keen-proxy/issues/319)) ([dc58c90](https://github.com/ordo-systems/keen-proxy/commit/dc58c908c99dd832a850a202ec0c9f77d808e7cb))
+* **storage:** reduce flash writes with buffered journals and tmpfs DNS rule-sets ([#324](https://github.com/ordo-systems/keen-proxy/issues/324), [#331](https://github.com/ordo-systems/keen-proxy/pull/331)) ([a7d23e7](https://github.com/ordo-systems/keen-proxy/commit/a7d23e71e241df54d2048f1c65045d652e34d8c9))
 * **web:** add Check DNS action to Diagnostics view ([#334](https://github.com/ordo-systems/keen-proxy/issues/334)) ([c4c054c](https://github.com/ordo-systems/keen-proxy/commit/c4c054c1581ecd4a1249db57e9d827fa42fa4c68))
 
 
